@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JAX Control Flow: lax Operators vs Python Loops · Thribhuvan Rapolu</title>
+<meta name="description" content="What jax.lax.cond, fori_loop, while_loop and scan do, and how lax.fori_loop differs from a Python loop under jax.jit, down to the machine code.">
+<meta property="og:title" content="JAX Control Flow: lax Operators vs Python Loops">
+<meta property="og:description" content="What the jax.lax control flow operators do, and how lax.fori_loop differs from a Python loop at the low level.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://thribhuvanrapolu.github.io/blogs/jax_control_flow/">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap">
+<style>
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface: #f6f8fb;
+  --border: #dde3ea;
+  --text: #17202a;
+  --muted: #55636f;
+  --link: #0b5cad;
+  --code-bg: #f5f7fa;
+  --sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --serif: "Source Serif 4", Georgia, serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* colours used by the inline diagrams */
+  --cds-text-primary: #17202a;
+  --cds-text-secondary: #55636f;
+  --cds-chart-axis: #8d99a6;
+  --cds-chart-grid: #dde3ea;
+  --cds-chart-categorical-1: #2563c9;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--serif); font-size: 18px; line-height: 1.7; }
+a { color: var(--link); }
+.wrap { max-width: 800px; margin: 0 auto; padding: 0 20px 80px; }
+.top { font-family: var(--sans); font-size: 14px; padding: 28px 0 0; }
+.top a { text-decoration: none; color: var(--muted); }
+.top a:hover { color: var(--text); }
+header { padding: 36px 0 12px; border-bottom: 1px solid var(--border); margin-bottom: 28px; }
+h1, h2, h3 { font-family: var(--sans); line-height: 1.25; letter-spacing: -0.01em; }
+h1 { font-size: 38px; margin: 0 0 12px; }
+.byline { font-family: var(--sans); font-size: 14px; color: var(--muted); margin: 0; }
+h2 { font-size: 26px; margin: 52px 0 14px; padding-top: 4px; }
+h3 { font-size: 19px; margin: 32px 0 8px; }
+p { margin: 0 0 16px; }
+ul { padding-left: 22px; }
+li { margin-bottom: 8px; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--code-bg); border: 1px solid #e8ecf1; border-radius: 4px; padding: 1px 5px; }
+.hl { background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; margin: 0 0 20px; overflow-x: auto; }
+.hl pre { margin: 0; padding: 14px 16px; font-family: var(--mono); font-size: 14px; line-height: 1.55; }
+.hl code, pre code { background: none; border: 0; padding: 0; font-size: inherit; }
+.table-wrap { overflow-x: auto; margin: 0 0 22px; }
+table { border-collapse: collapse; width: 100%; font-family: var(--sans); font-size: 14.5px; line-height: 1.5; }
+th, td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 1px solid var(--border); }
+th { background: var(--surface); font-weight: 600; border-bottom: 2px solid var(--border); }
+figure.diagram { margin: 8px 0 26px; }
+figure.diagram svg { display: block; width: 100%; height: auto; font-family: var(--sans); }
+figcaption { font-family: var(--sans); font-size: 13px; color: var(--muted); margin-top: 6px; text-align: center; }
+footer { margin-top: 56px; padding-top: 18px; border-top: 1px solid var(--border); font-family: var(--sans); font-size: 14px; color: var(--muted); }
+@media (max-width: 600px) { body { font-size: 17px; } h1 { font-size: 30px; } h2 { font-size: 22px; } }
+pre { line-height: 125%; }
+td.linenos .normal { color: #666666; background-color: transparent; padding-left: 5px; padding-right: 5px; }
+span.linenos { color: #666666; background-color: transparent; padding-left: 5px; padding-right: 5px; }
+td.linenos .special { color: #000000; background-color: #ffffc0; padding-left: 5px; padding-right: 5px; }
+span.linenos.special { color: #000000; background-color: #ffffc0; padding-left: 5px; padding-right: 5px; }
+.hl .hll { background-color: #ffffcc }
+.hl { background: #f0f0f0; }
+.hl .c { color: #60A0B0; font-style: italic } /* Comment */
+.hl .err { border: 1px solid #F00 } /* Error */
+.hl .k { color: #007020; font-weight: bold } /* Keyword */
+.hl .o { color: #666 } /* Operator */
+.hl .ch { color: #60A0B0; font-style: italic } /* Comment.Hashbang */
+.hl .cm { color: #60A0B0; font-style: italic } /* Comment.Multiline */
+.hl .cp { color: #007020 } /* Comment.Preproc */
+.hl .cpf { color: #60A0B0; font-style: italic } /* Comment.PreprocFile */
+.hl .c1 { color: #60A0B0; font-style: italic } /* Comment.Single */
+.hl .cs { color: #60A0B0; background-color: #FFF0F0 } /* Comment.Special */
+.hl .gd { color: #A00000 } /* Generic.Deleted */
+.hl .ge { font-style: italic } /* Generic.Emph */
+.hl .ges { font-weight: bold; font-style: italic } /* Generic.EmphStrong */
+.hl .gr { color: #F00 } /* Generic.Error */
+.hl .gh { color: #000080; font-weight: bold } /* Generic.Heading */
+.hl .gi { color: #00A000 } /* Generic.Inserted */
+.hl .go { color: #888 } /* Generic.Output */
+.hl .gp { color: #C65D09; font-weight: bold } /* Generic.Prompt */
+.hl .gs { font-weight: bold } /* Generic.Strong */
+.hl .gu { color: #800080; font-weight: bold } /* Generic.Subheading */
+.hl .gt { color: #04D } /* Generic.Traceback */
+.hl .kc { color: #007020; font-weight: bold } /* Keyword.Constant */
+.hl .kd { color: #007020; font-weight: bold } /* Keyword.Declaration */
+.hl .kn { color: #007020; font-weight: bold } /* Keyword.Namespace */
+.hl .kp { color: #007020 } /* Keyword.Pseudo */
+.hl .kr { color: #007020; font-weight: bold } /* Keyword.Reserved */
+.hl .kt { color: #902000 } /* Keyword.Type */
+.hl .m { color: #40A070 } /* Literal.Number */
+.hl .s { color: #4070A0 } /* Literal.String */
+.hl .na { color: #4070A0 } /* Name.Attribute */
+.hl .nb { color: #007020 } /* Name.Builtin */
+.hl .nc { color: #0E84B5; font-weight: bold } /* Name.Class */
+.hl .no { color: #60ADD5 } /* Name.Constant */
+.hl .nd { color: #555; font-weight: bold } /* Name.Decorator */
+.hl .ni { color: #D55537; font-weight: bold } /* Name.Entity */
+.hl .ne { color: #007020 } /* Name.Exception */
+.hl .nf { color: #06287E } /* Name.Function */
+.hl .nl { color: #002070; font-weight: bold } /* Name.Label */
+.hl .nn { color: #0E84B5; font-weight: bold } /* Name.Namespace */
+.hl .nt { color: #062873; font-weight: bold } /* Name.Tag */
+.hl .nv { color: #BB60D5 } /* Name.Variable */
+.hl .ow { color: #007020; font-weight: bold } /* Operator.Word */
+.hl .w { color: #BBB } /* Text.Whitespace */
+.hl .mb { color: #40A070 } /* Literal.Number.Bin */
+.hl .mf { color: #40A070 } /* Literal.Number.Float */
+.hl .mh { color: #40A070 } /* Literal.Number.Hex */
+.hl .mi { color: #40A070 } /* Literal.Number.Integer */
+.hl .mo { color: #40A070 } /* Literal.Number.Oct */
+.hl .sa { color: #4070A0 } /* Literal.String.Affix */
+.hl .sb { color: #4070A0 } /* Literal.String.Backtick */
+.hl .sc { color: #4070A0 } /* Literal.String.Char */
+.hl .dl { color: #4070A0 } /* Literal.String.Delimiter */
+.hl .sd { color: #4070A0; font-style: italic } /* Literal.String.Doc */
+.hl .s2 { color: #4070A0 } /* Literal.String.Double */
+.hl .se { color: #4070A0; font-weight: bold } /* Literal.String.Escape */
+.hl .sh { color: #4070A0 } /* Literal.String.Heredoc */
+.hl .si { color: #70A0D0; font-style: italic } /* Literal.String.Interpol */
+.hl .sx { color: #C65D09 } /* Literal.String.Other */
+.hl .sr { color: #235388 } /* Literal.String.Regex */
+.hl .s1 { color: #4070A0 } /* Literal.String.Single */
+.hl .ss { color: #517918 } /* Literal.String.Symbol */
+.hl .bp { color: #007020 } /* Name.Builtin.Pseudo */
+.hl .fm { color: #06287E } /* Name.Function.Magic */
+.hl .vc { color: #BB60D5 } /* Name.Variable.Class */
+.hl .vg { color: #BB60D5 } /* Name.Variable.Global */
+.hl .vi { color: #BB60D5 } /* Name.Variable.Instance */
+.hl .vm { color: #BB60D5 } /* Name.Variable.Magic */
+.hl .il { color: #40A070 } /* Literal.Number.Integer.Long */
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav class="top"><a href="/">&larr; Thribhuvan Rapolu</a></nav>
+<header>
+<h1>JAX Control Flow: lax Operators vs Python Loops</h1>
+<p class="byline">Thribhuvan Rapolu · December 5, 2026</p>
+</header>
+<main>
+<p>Python loops and <code>if</code> statements still work inside <code>jax.jit</code>, but not always the way you expect. The <code>jax.lax</code> operators put a loop or branch into the compiled program as a single instruction.</p>
+<figure class="diagram"><svg viewBox="0 0 760 660" role="img" aria-label="With jax.jit, your whole function becomes one compiled program" font-size="13"><defs><marker id="stack-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--cds-chart-axis)"></path></marker></defs><text x="24" y="30" font-size="15" font-weight="600" fill="var(--cds-text-primary)">With jax.jit, your whole function becomes one compiled program</text><text x="24" y="50" font-size="11.5" fill="var(--cds-text-secondary)">jax.lax calls become ops in that program; lax loops stay loops all the way down.</text><g fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.25"><path d="M335 128V152" marker-end="url(#stack-arrow)"></path><path d="M231 186H176" marker-end="url(#stack-arrow)"></path><path d="M335 220V244" marker-end="url(#stack-arrow)"></path><path d="M335 316V340" marker-end="url(#stack-arrow)"></path><path d="M335 396V420" marker-end="url(#stack-arrow)"></path><path d="M335 492V516" marker-end="url(#stack-arrow)"></path><path d="M335 572V596" marker-end="url(#stack-arrow)"></path><path d="M100 230V616H200" marker-end="url(#stack-arrow)"></path><path d="M618 128V152" marker-end="url(#stack-arrow)"></path><path d="M560 240V280H470" marker-end="url(#stack-arrow)"></path><path d="M712 240V368H470" stroke-dasharray="4 4" marker-end="url(#stack-arrow)"></path></g><g><rect x="200" y="72" width="270" height="56" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"></rect><text x="335" y="96" text-anchor="middle" font-weight="600" fill="var(--cds-text-primary)">Your Python function</text><text x="335" y="112" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">uses jax.numpy and jax.lax</text></g><g><polygon points="231,186 335,152 439,186 335,220" fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.25"></polygon><text x="335" y="190" text-anchor="middle" fill="var(--cds-text-primary)">Wrapped in jax.jit?</text></g><text x="204" y="176" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">no</text><text x="345" y="236" font-size="11.5" fill="var(--cds-text-secondary)">yes</text><g><rect x="24" y="142" width="152" height="88" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"></rect><text x="100" y="166" text-anchor="middle" font-weight="600" fill="var(--cds-text-primary)">Run op by op</text><text x="100" y="182" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">each op is sent to</text><text x="100" y="198" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">XLA on its own;</text><text x="100" y="214" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">Python drives it</text></g><g><rect x="200" y="244" width="270" height="72" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"></rect><text x="335" y="268" text-anchor="middle" font-weight="600" fill="var(--cds-text-primary)">Trace to a jaxpr</text><text x="335" y="284" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">runs once on placeholders (tracers)</text><text x="335" y="300" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">and records every operation</text></g><g><rect x="200" y="340" width="270" height="56" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"></rect><text x="335" y="364" text-anchor="middle" font-weight="600" fill="var(--cds-text-primary)">Lower to StableHLO</text><text x="335" y="380" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">the program in XLA&#x27;s input format</text></g><g><rect x="200" y="420" width="270" height="72" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"></rect><text x="335" y="444" text-anchor="middle" font-weight="600" fill="var(--cds-text-primary)">XLA compiler</text><text x="335" y="460" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">optimizes and fuses ops,</text><text x="335" y="476" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">plans memory, targets the device</text></g><g><rect x="200" y="516" width="270" height="56" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"></rect><text x="335" y="540" text-anchor="middle" font-weight="600" fill="var(--cds-text-primary)">Machine code</text><text x="335" y="556" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">CPU instructions, GPU or TPU kernels</text></g><g><rect x="200" y="596" width="270" height="40" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"></rect><text x="335" y="621" text-anchor="middle" font-weight="600" fill="var(--cds-text-primary)">Runs on the device</text></g><g><rect x="500" y="72" width="236" height="56" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"></rect><text x="618" y="96" text-anchor="middle" font-weight="600" fill="var(--cds-text-primary)">jax.numpy</text><text x="618" y="112" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">NumPy-style API, built on lax</text></g><text x="628" y="144" font-size="11.5" fill="var(--cds-text-secondary)">built on</text><g><rect x="500" y="152" width="236" height="88" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-1)" stroke-width="2"></rect><text x="618" y="176" text-anchor="middle" font-weight="600" fill="var(--cds-text-primary)">jax.lax</text><text x="618" y="192" text-anchor="middle" font-size="11.5" fill="var(--cds-text-primary)">primitives: add, mul, dot, ...</text><text x="618" y="208" text-anchor="middle" font-size="11.5" fill="var(--cds-text-primary)">control flow: cond, fori_loop,</text><text x="618" y="224" text-anchor="middle" font-size="11.5" fill="var(--cds-text-primary)">while_loop, scan</text></g><text x="568" y="284" font-size="11.5" fill="var(--cds-text-secondary)">one jaxpr op per call</text><text x="712" y="390" text-anchor="end" font-size="11.5" fill="var(--cds-text-secondary)">loops stay one While op in HLO</text></svg><figcaption>How a JAX function reaches the device, and where jax.lax fits in.</figcaption></figure>
+
+<p>With <code>jax.jit</code>, the whole function goes down the stack once and runs as one compiled program. Every <code>jax.numpy</code> call is built from <code>jax.lax</code> primitives, and each <code>lax</code> control flow operator stays a single loop or branch op at every level.</p>
+<h2>What happens to Python <code>if</code> and <code>for</code> under <code>jax.jit</code></h2>
+<p><code>jax.jit</code> first runs your function once on placeholders called tracers. It records each operation and sends that recording to the XLA compiler.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Python code</th>
+<th>Works under <code>jit</code>?</th>
+<th>What happens</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>for</code> loop with a fixed count</td>
+<td>Yes</td>
+<td>Runs while recording, so 1000 steps become 1000 copies of the body (unrolling)</td>
+</tr>
+<tr>
+<td><code>if</code> on a normal Python value (a flag, a shape)</td>
+<td>Yes</td>
+<td>One branch is picked while recording; only that branch is compiled</td>
+</tr>
+<tr>
+<td><code>if</code> on a traced value, like <code>if x &gt; 0</code></td>
+<td>No</td>
+<td><code>ConcretizationTypeError</code>: the placeholder has no True or False yet</td>
+</tr>
+<tr>
+<td><code>while</code> that stops based on traced data</td>
+<td>No</td>
+<td>Same error</td>
+</tr>
+</tbody>
+</table></div>
+<p>The <code>lax</code> operators handle the two cases that fail, and they keep long loops from being copied out step by step.</p>
+<h2>The four operators</h2>
+<h3><code>lax.cond</code>: if / else</h3>
+<p>Runs one of two functions, chosen by a True/False value. Both must return the same shape and type.</p>
+<div class="hl"><pre><span></span><code><span class="n">lax</span><span class="o">.</span><span class="n">cond</span><span class="p">(</span><span class="n">x</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">x</span><span class="p">:</span> <span class="n">x</span> <span class="o">*</span> <span class="mi">2</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">x</span><span class="p">:</span> <span class="n">x</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="n">x</span><span class="p">)</span>
+</code></pre></div>
+
+<h3><code>lax.fori_loop</code>: for i in range</h3>
+<p>Repeats a body a set number of times and returns the final value. The body gets the step number <code>i</code> and the current value.</p>
+<div class="hl"><pre><span></span><code><span class="n">lax</span><span class="o">.</span><span class="n">fori_loop</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">10</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">i</span><span class="p">,</span> <span class="n">acc</span><span class="p">:</span> <span class="n">acc</span> <span class="o">+</span> <span class="n">i</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span>   <span class="c1"># 45</span>
+</code></pre></div>
+
+<h3><code>lax.while_loop</code>: while</h3>
+<p>Repeats a body as long as a condition is True, so the number of steps can depend on the data. Reverse-mode <code>jax.grad</code> does not work through it.</p>
+<div class="hl"><pre><span></span><code><span class="n">lax</span><span class="o">.</span><span class="n">while_loop</span><span class="p">(</span><span class="k">lambda</span> <span class="n">x</span><span class="p">:</span> <span class="n">x</span> <span class="o">&lt;</span> <span class="mi">100</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">x</span><span class="p">:</span> <span class="n">x</span> <span class="o">*</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>   <span class="c1"># 128</span>
+</code></pre></div>
+
+<h3><code>lax.scan</code>: loop and keep every step's output</h3>
+<p>Carries a state from step to step and stacks one output per step. It works with <code>jax.grad</code>, which makes it the usual choice for RNNs and simulations.</p>
+<div class="hl"><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">step</span><span class="p">(</span><span class="n">total</span><span class="p">,</span> <span class="n">x</span><span class="p">):</span>
+    <span class="n">total</span> <span class="o">=</span> <span class="n">total</span> <span class="o">+</span> <span class="n">x</span>
+    <span class="k">return</span> <span class="n">total</span><span class="p">,</span> <span class="n">total</span>          <span class="c1"># (new state, output for this step)</span>
+
+<span class="n">lax</span><span class="o">.</span><span class="n">scan</span><span class="p">(</span><span class="n">step</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">4</span><span class="p">]))</span>   <span class="c1"># (10, [1, 3, 6, 10])</span>
+</code></pre></div>
+
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Operator</th>
+<th>Python version</th>
+<th>Step count known ahead?</th>
+<th>Keeps output per step?</th>
+<th>Works with <code>jax.grad</code>?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>lax.cond</code></td>
+<td><code>if / else</code></td>
+<td>—</td>
+<td>—</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><code>lax.fori_loop</code></td>
+<td><code>for i in range</code></td>
+<td>Yes</td>
+<td>No</td>
+<td>Yes, with fixed bounds</td>
+</tr>
+<tr>
+<td><code>lax.while_loop</code></td>
+<td><code>while</code></td>
+<td>No</td>
+<td>No</td>
+<td>No (reverse mode)</td>
+</tr>
+<tr>
+<td><code>lax.scan</code></td>
+<td><code>for x in xs</code> + collect</td>
+<td>Yes</td>
+<td>Yes</td>
+<td>Yes</td>
+</tr>
+</tbody>
+</table></div>
+<h2>Under the hood: Python loop vs <code>lax.fori_loop</code></h2>
+<p>Both versions below return the same numbers. The compiled programs are completely different.</p>
+<div class="hl"><pre><span></span><code><span class="nd">@jax</span><span class="o">.</span><span class="n">jit</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">python_loop</span><span class="p">(</span><span class="n">x</span><span class="p">):</span>
+    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1000</span><span class="p">):</span>
+        <span class="n">x</span> <span class="o">=</span> <span class="n">x</span> <span class="o">*</span> <span class="mi">2</span> <span class="o">+</span> <span class="mi">1</span>
+    <span class="k">return</span> <span class="n">x</span>
+
+<span class="nd">@jax</span><span class="o">.</span><span class="n">jit</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">lax_loop</span><span class="p">(</span><span class="n">x</span><span class="p">):</span>
+    <span class="k">return</span> <span class="n">lax</span><span class="o">.</span><span class="n">fori_loop</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1000</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">i</span><span class="p">,</span> <span class="n">x</span><span class="p">:</span> <span class="n">x</span> <span class="o">*</span> <span class="mi">2</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">x</span><span class="p">)</span>
+</code></pre></div>
+
+<p>Your code goes through three stages before it runs. Here is what each version becomes at each stage (JAX 0.12.1, CPU, a float32 array of 1,000 numbers):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Stage</th>
+<th>Python <code>for</code> loop</th>
+<th><code>lax.fori_loop</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>jaxpr (what tracing recorded)</td>
+<td>2,000 ops: <code>mul, add</code> written out 1000 times</td>
+<td>1 loop op, with the body recorded once</td>
+</tr>
+<tr>
+<td>StableHLO (sent to XLA)</td>
+<td>A straight list of <code>multiply</code> and <code>add</code>, no loop</td>
+<td>One <code>stablehlo.while</code>: check <code>i &lt; 1000</code>, run the body</td>
+</tr>
+<tr>
+<td>Machine code (x86 CPU)</td>
+<td>10 KB: 1000 FMA instructions in a row</td>
+<td>287 bytes: a real loop</td>
+</tr>
+</tbody>
+</table></div>
+<p>The jaxpr for 3 steps shows the difference clearly:</p>
+<div class="hl"><pre><span></span><code># Python loop: no loop left, just copies
+b = mul a 2.0
+c = add b 1.0
+d = mul c 2.0
+e = add d 1.0
+f = mul e 2.0
+g = add f 1.0
+
+# lax.fori_loop: body once + a repeat count
+scan[ length=3, jaxpr={ mul d 2.0 ; add f 1.0 } ]
+</code></pre></div>
+
+<p>Writing the expression out by hand, <code>((x*2+1)*2+1)...</code>, gives exactly the same jaxpr and machine code as the Python loop. JAX only sees the operations that run, not how you wrote them.</p>
+<p>In the machine code, the two loops run in opposite order (simplified; FMA = one instruction that does <code>x * 2 + 1</code> on 8 numbers at once):</p>
+<div class="hl"><pre><span></span><code># lax.fori_loop                          # Python loop (unrolled)
+for step in 1..1000:                     for chunk in array (8 numbers):
+    for chunk in array:                      load chunk into ymm2
+        load 4 chunks (ymm2..ymm5)           FMA ymm2      # step 1
+        FMA each one                         FMA ymm2      # step 2
+        store them back                      ... 1000 times, same register
+                                             store ymm2
+</code></pre></div>
+
+<h2>What happens at runtime</h2>
+<p>Neither version always wins at runtime. The Python loop saves trips to memory; <code>lax.fori_loop</code> saves time spent waiting.</p>
+<figure class="diagram"><svg viewBox="0 0 760 364" role="img" aria-label="Same 9 FMAs: lax runs independent ones back to back" font-size="13"><defs><marker id="order-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--cds-chart-axis)"></path></marker></defs><text x="24" y="32" font-size="15" font-weight="600" fill="var(--cds-text-primary)">Same 9 FMAs: lax runs independent ones back to back</text><text x="24" y="52" font-size="11.5" fill="var(--cds-text-secondary)">3 chunks x 3 steps of x*2+1. Numbers = run order. Arrows = needs the previous answer.</text><g><line x1="380" y1="76" x2="380" y2="344" stroke="var(--cds-chart-grid)"></line></g><g fill="none" stroke="var(--cds-chart-axis)" stroke-width="1.25"><g><path d="M160 166H172" marker-end="url(#order-arrow)"></path><path d="M244 166H256" marker-end="url(#order-arrow)"></path></g><g><path d="M160 218H172" marker-end="url(#order-arrow)"></path><path d="M244 218H256" marker-end="url(#order-arrow)"></path></g><g><path d="M160 270H172" marker-end="url(#order-arrow)"></path><path d="M244 270H256" marker-end="url(#order-arrow)"></path></g><g><path d="M540 166H552" marker-end="url(#order-arrow)"></path><path d="M624 166H636" marker-end="url(#order-arrow)"></path></g><g><path d="M540 218H552" marker-end="url(#order-arrow)"></path><path d="M624 218H636" marker-end="url(#order-arrow)"></path></g><g><path d="M540 270H552" marker-end="url(#order-arrow)"></path><path d="M624 270H636" marker-end="url(#order-arrow)"></path></g></g><g><text x="24" y="88" font-weight="600" fill="var(--cds-text-primary)">lax.fori_loop</text><text x="24" y="106" font-size="11.5" fill="var(--cds-text-secondary)">goes down the columns</text><text x="124" y="136" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">step 1</text><text x="208" y="136" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">step 2</text><text x="292" y="136" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">step 3</text><text x="56" y="170" text-anchor="middle" font-weight="600" fill="var(--cds-text-primary)">A</text><text x="56" y="222" text-anchor="middle" font-weight="600" fill="var(--cds-text-primary)">B</text><text x="56" y="274" text-anchor="middle" font-weight="600" fill="var(--cds-text-primary)">C</text><rect x="88" y="146" width="72" height="40" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-1)" stroke-width="2"></rect><rect x="88" y="198" width="72" height="40" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-1)" stroke-width="2"></rect><rect x="88" y="250" width="72" height="40" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-1)" stroke-width="2"></rect><rect x="172" y="146" width="72" height="40" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"></rect><rect x="172" y="198" width="72" height="40" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"></rect><rect x="172" y="250" width="72" height="40" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"></rect><rect x="256" y="146" width="72" height="40" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"></rect><rect x="256" y="198" width="72" height="40" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"></rect><rect x="256" y="250" width="72" height="40" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"></rect><text x="124" y="171" text-anchor="middle" font-size="15" font-weight="600" fill="var(--cds-text-primary)">1</text><text x="124" y="223" text-anchor="middle" font-size="15" font-weight="600" fill="var(--cds-text-primary)">2</text><text x="124" y="275" text-anchor="middle" font-size="15" font-weight="600" fill="var(--cds-text-primary)">3</text><text x="208" y="171" text-anchor="middle" font-size="15" fill="var(--cds-text-primary)">4</text><text x="208" y="223" text-anchor="middle" font-size="15" fill="var(--cds-text-primary)">5</text><text x="208" y="275" text-anchor="middle" font-size="15" fill="var(--cds-text-primary)">6</text><text x="292" y="171" text-anchor="middle" font-size="15" fill="var(--cds-text-primary)">7</text><text x="292" y="223" text-anchor="middle" font-size="15" fill="var(--cds-text-primary)">8</text><text x="292" y="275" text-anchor="middle" font-size="15" fill="var(--cds-text-primary)">9</text><text x="24" y="324" font-size="11.5" fill="var(--cds-text-primary)">Back-to-back FMAs work on different chunks,</text><text x="24" y="342" font-size="11.5" fill="var(--cds-text-primary)">so the CPU runs them at the same time.</text></g><g><text x="404" y="88" font-weight="600" fill="var(--cds-text-primary)">Python for loop (unrolled)</text><text x="404" y="106" font-size="11.5" fill="var(--cds-text-secondary)">goes across the rows</text><text x="504" y="136" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">step 1</text><text x="588" y="136" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">step 2</text><text x="672" y="136" text-anchor="middle" font-size="11.5" fill="var(--cds-text-secondary)">step 3</text><text x="436" y="170" text-anchor="middle" font-weight="600" fill="var(--cds-text-primary)">A</text><text x="436" y="222" text-anchor="middle" font-weight="600" fill="var(--cds-text-primary)">B</text><text x="436" y="274" text-anchor="middle" font-weight="600" fill="var(--cds-text-primary)">C</text><rect x="468" y="146" width="72" height="40" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-1)" stroke-width="2"></rect><rect x="552" y="146" width="72" height="40" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-1)" stroke-width="2"></rect><rect x="636" y="146" width="72" height="40" rx="8" fill="var(--cds-chart-categorical-1)" fill-opacity="0.12" stroke="var(--cds-chart-categorical-1)" stroke-width="2"></rect><rect x="468" y="198" width="72" height="40" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"></rect><rect x="552" y="198" width="72" height="40" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"></rect><rect x="636" y="198" width="72" height="40" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"></rect><rect x="468" y="250" width="72" height="40" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"></rect><rect x="552" y="250" width="72" height="40" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"></rect><rect x="636" y="250" width="72" height="40" rx="8" fill="none" fill-opacity="1" stroke="var(--cds-chart-axis)" stroke-width="1.25"></rect><text x="504" y="171" text-anchor="middle" font-size="15" font-weight="600" fill="var(--cds-text-primary)">1</text><text x="588" y="171" text-anchor="middle" font-size="15" font-weight="600" fill="var(--cds-text-primary)">2</text><text x="672" y="171" text-anchor="middle" font-size="15" font-weight="600" fill="var(--cds-text-primary)">3</text><text x="504" y="223" text-anchor="middle" font-size="15" fill="var(--cds-text-primary)">4</text><text x="588" y="223" text-anchor="middle" font-size="15" fill="var(--cds-text-primary)">5</text><text x="672" y="223" text-anchor="middle" font-size="15" fill="var(--cds-text-primary)">6</text><text x="504" y="275" text-anchor="middle" font-size="15" fill="var(--cds-text-primary)">7</text><text x="588" y="275" text-anchor="middle" font-size="15" fill="var(--cds-text-primary)">8</text><text x="672" y="275" text-anchor="middle" font-size="15" fill="var(--cds-text-primary)">9</text><text x="404" y="324" font-size="11.5" fill="var(--cds-text-primary)">Each FMA needs the answer of the one before,</text><text x="404" y="342" font-size="11.5" fill="var(--cds-text-primary)">so the CPU waits about 4 cycles each time.</text></g></svg><figcaption>The same 9 FMAs in two different orders.</figcaption></figure>
+
+<p>Both versions do the same FMAs. Only the order is different, and the order decides what the CPU spends its time on:</p>
+<ul>
+<li><strong>Waiting.</strong> One FMA takes about 4 CPU cycles to finish, but the CPU can start a new one every cycle if it does not need an unfinished answer. <code>lax</code> keeps it busy; the unrolled loop makes it wait at every step.</li>
+<li><strong>Memory trips.</strong> The unrolled loop loads each chunk once and stores it once. <code>lax</code> loads and stores every chunk on every step, which is cheap only while the array fits in the CPU's fast cache.</li>
+</ul>
+<p>Measured on a 2-core Intel Xeon CPU, 1000 steps, time per call:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Body and data</th>
+<th>Python loop</th>
+<th><code>lax.fori_loop</code></th>
+<th>Faster</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>x*0.5+1</code>, 1,000 numbers (4 KB, fits in cache)</td>
+<td>157 µs</td>
+<td>65 µs</td>
+<td><code>lax</code>, 2.4×</td>
+<td>Memory trips are cheap, so waiting dominates</td>
+</tr>
+<tr>
+<td><code>x*0.5+1</code>, 1,000,000 numbers (4 MB, does not fit)</td>
+<td>96 ms</td>
+<td>179 ms</td>
+<td>Python, 1.9×</td>
+<td><code>lax</code> pulls the array from main memory 1000 times</td>
+</tr>
+</tbody>
+</table></div>
+<p>Very long unrolled loops get worse still. At 5,000 steps the compiler stopped using 8-wide instructions and did one number at a time, and <code>lax</code> became 13× faster.</p>
+<h2>When to use which</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Situation</th>
+<th>Use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Branch on a value only known at runtime</td>
+<td><code>lax.cond</code> (Python <code>if</code> fails under <code>jit</code>)</td>
+</tr>
+<tr>
+<td>Stop point depends on the data</td>
+<td><code>lax.while_loop</code> (only option)</td>
+</tr>
+<tr>
+<td>Long loop, or the loop count changes between calls</td>
+<td><code>lax.fori_loop</code> or <code>lax.scan</code></td>
+</tr>
+<tr>
+<td>Need every step's output, or gradients through a loop</td>
+<td><code>lax.scan</code></td>
+</tr>
+<tr>
+<td>Short loop (about 10 steps)</td>
+<td>Plain Python loop is fine</td>
+</tr>
+<tr>
+<td>Cheap math on a big array, many steps</td>
+<td><code>lax.fori_loop(..., unroll=k)</code> with a small <code>k</code> like 4 or 8</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>unroll=k</code> copies the body <code>k</code> times inside each loop turn. XLA can then fuse those <code>k</code> steps, while the code stays small.</p>
+<p>To see all three stages for your own function:</p>
+<div class="hl"><pre><span></span><code><span class="nb">print</span><span class="p">(</span><span class="n">jax</span><span class="o">.</span><span class="n">make_jaxpr</span><span class="p">(</span><span class="n">f</span><span class="p">)(</span><span class="n">x</span><span class="p">))</span>                    <span class="c1"># jaxpr</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">jax</span><span class="o">.</span><span class="n">jit</span><span class="p">(</span><span class="n">f</span><span class="p">)</span><span class="o">.</span><span class="n">lower</span><span class="p">(</span><span class="n">x</span><span class="p">)</span><span class="o">.</span><span class="n">as_text</span><span class="p">())</span>           <span class="c1"># StableHLO</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">jax</span><span class="o">.</span><span class="n">jit</span><span class="p">(</span><span class="n">f</span><span class="p">)</span><span class="o">.</span><span class="n">lower</span><span class="p">(</span><span class="n">x</span><span class="p">)</span><span class="o">.</span><span class="n">compile</span><span class="p">()</span><span class="o">.</span><span class="n">as_text</span><span class="p">())</span> <span class="c1"># optimized HLO</span>
+</code></pre></div>
+</main>
+<footer><a href="/#blogs">More blogs</a></footer>
+</div>
+</body>
+</html>
