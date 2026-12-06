@@ -323,6 +323,22 @@ for step in 1..1000:                     for chunk in array (8 numbers):
 <li><strong>Waiting.</strong> One FMA takes about 4 CPU cycles to finish, but the CPU can start a new one every cycle if it does not need an unfinished answer. <code>lax</code> keeps it busy; the unrolled loop makes it wait at every step.</li>
 <li><strong>Memory trips.</strong> The unrolled loop loads each chunk once and stores it once. <code>lax</code> loads and stores every chunk on every step, which is cheap only while the array fits in the CPU's fast cache.</li>
 </ul>
+<h3>Inside the CPU cycle</h3>
+<ul>
+<li><strong>A cycle</strong> is one tick of the CPU clock, about 3 billion per second. On each tick, every part of the CPU moves its work forward one step.</li>
+<li><strong>An FMA runs in 4 stages</strong>, one per cycle: multiply, line up with the number to add, add, round. Each stage is its own piece of hardware.</li>
+<li><strong>Pipelining:</strong> once stage 1 passes its work on, it is free for the next FMA. So a new FMA can start every cycle while earlier ones finish, like cars moving through a car wash.</li>
+<li><strong>Two FMA units:</strong> this Xeon has two, so up to 4 × 2 = 8 FMAs can be in progress at once.</li>
+<li><strong>The catch:</strong> an FMA can only start once its inputs are ready. The CPU looks a few hundred instructions ahead and starts any FMA whose inputs are ready, even out of order.</li>
+</ul>
+<div class="hl"><pre><span></span><code>cycle:        1    2    3    4    5    6    7    8    9
+lax     unit1 A1   C1   E1   G1   A2   C2   E2   G2   A3
+        unit2 B1   D1   F1   H1   B2   D2   F2   H2   B3
+Python  unit1 S1   .    .    .    S2   .    .    .    S3
+        unit2 .    .    .    .    .    .    .    .    .
+</code></pre></div>
+
+<p>With <code>lax</code>, neighbouring FMAs work on different chunks (A to H), so both units start a new FMA every cycle. In the unrolled loop, each step (S1, S2, S3) waits 4 cycles for the one before it. The next independent chunk is 1000 instructions away, beyond the CPU's look-ahead, so only 1 of the 8 slots is ever used.</p>
 <p>Measured on a 2-core Intel Xeon CPU, 1000 steps, time per call:</p>
 <div class="table-wrap"><table>
 <thead>
